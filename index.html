@@ -139,6 +139,12 @@
   --shadow-inset-sm: inset 0 1px 0 rgba(255, 255, 255, 0.15),
     inset 0 -1px 0 rgba(0, 0, 0, 0.03);
 
+  /* Sudoku Highlight Colors */
+  --color-same-number-bg: #E3F2FD;
+  --color-same-number-text: #0D47A1;
+  --color-selected-cell-bg: #FFF59D;
+  --color-selected-text: #1B1B1B;
+
   /* Animation */
   --duration-fast: 150ms;
   --duration-normal: 250ms;
@@ -153,6 +159,12 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    /* Sudoku Highlight Colors - Dark Mode */
+    --color-same-number-bg: #1E3A5F;
+    --color-same-number-text: #90CAF9;
+    --color-selected-cell-bg: #4A4A2A;
+    --color-selected-text: #FFFFFF;
+
     --color-gray-400-rgb: 119, 124, 124;
     --color-teal-300-rgb: 50, 184, 198;
     --color-gray-300-rgb: 167, 169, 169;
@@ -373,7 +385,32 @@ body {
 }
 
 .sudoku-cell.selected {
-    background-color: rgba(var(--color-teal-500-rgb), 0.2);
+    background-color: var(--color-selected-cell-bg);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-selected-text);
+    font-size: var(--font-size-3xl);
+}
+
+.sudoku-cell.selected.clue {
+    color: var(--color-selected-text);
+}
+
+.sudoku-cell.selected.user-entry {
+    color: var(--color-selected-text);
+}
+
+.sudoku-cell.same-number-highlight {
+    background-color: var(--color-same-number-bg);
+    font-weight: var(--font-weight-bold);
+    color: var(--color-same-number-text);
+}
+
+.sudoku-cell.same-number-highlight.clue {
+    color: var(--color-same-number-text);
+}
+
+.sudoku-cell.same-number-highlight.user-entry {
+    color: var(--color-same-number-text);
 }
 
 .sudoku-cell.highlight {
@@ -418,6 +455,13 @@ body {
     justify-content: center;
 }
 
+/* Ensure pencil marks are visible on highlighted backgrounds */
+.sudoku-cell.same-number-highlight .pencil-mark,
+.sudoku-cell.selected .pencil-mark {
+    color: var(--color-text);
+    font-weight: var(--font-weight-medium);
+}
+
 .number-pad {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
@@ -448,10 +492,26 @@ body {
     background-color: var(--color-secondary-active);
 }
 
+.number-btn.number-button-active {
+    background-color: var(--color-primary);
+    color: var(--color-btn-primary-text);
+    font-weight: var(--font-weight-bold);
+}
+
+.number-btn.number-button-active:hover {
+    background-color: var(--color-primary-hover);
+}
+
 .actions {
     display: grid;
     grid-template-columns: repeat(2, 1fr);
     gap: var(--space-8);
+}
+
+@media (min-width: 640px) {
+    .actions {
+        grid-template-columns: repeat(4, 1fr);
+    }
 }
 
 .modal {
@@ -561,6 +621,7 @@ body {
                 <button class="btn btn-secondary" id="reveal-cell-btn">Reveal Cell</button>
                 <button class="btn btn-secondary" id="check-btn">Check</button>
                 <button class="btn btn-secondary" id="show-solution-btn">Show Solution</button>
+                <button class="btn btn-secondary" id="clear-selection-btn">Clear Selection</button>
             </div>
         </div>
     </div>
@@ -585,6 +646,8 @@ body {
         let selectedCell = null;
         let pencilMode = false;
         let solutionShown = false;
+        let highlightedNumber = null;
+        let numberButtonActive = null;
 
         // Difficulty settings (number of cells to remove)
         const difficultySettings = {
@@ -634,6 +697,9 @@ body {
             const grid = document.getElementById('sudoku-grid');
             grid.innerHTML = '';
             
+            // Update number button states
+            updateNumberButtonStates();
+            
             for (let row = 0; row < 9; row++) {
                 for (let col = 0; col < 9; col++) {
                     const cell = document.createElement('div');
@@ -673,18 +739,27 @@ body {
                         }
                     }
                     
+                    // Apply highlighting based on selected cell or number button
                     if (selectedCell && selectedCell.row === row && selectedCell.col === col) {
                         cell.classList.add('selected');
+                    } else if (highlightedNumber && value !== 0 && value === highlightedNumber) {
+                        cell.classList.add('same-number-highlight');
                     }
                     
-                    // Highlight cells with same number
+                    // Highlight cells with same number (old highlighting for same row/col)
                     if (selectedCell && value !== 0 && value === userGrid[selectedCell.row][selectedCell.col]) {
-                        cell.classList.add('highlight');
+                        if (!(selectedCell.row === row && selectedCell.col === col)) {
+                            // This is now handled by same-number-highlight above
+                        }
                     }
                     
-                    if (!isClue) {
-                        cell.addEventListener('click', () => selectCell(row, col));
+                    // Add cursor feedback for empty cells when number is highlighted
+                    if (value === 0 && highlightedNumber !== null && !pencilMode) {
+                        cell.style.cursor = 'pointer';
                     }
+                    
+                    // Allow clicking on all cells (including clues) for highlighting
+                    cell.addEventListener('click', () => selectCell(row, col));
                     
                     grid.appendChild(cell);
                 }
@@ -694,7 +769,37 @@ body {
         // Select a cell
         function selectCell(row, col) {
             if (solutionShown) return;
+            
+            // Get the value of the clicked cell
+            const cellValue = userGrid[row][col];
+            const isClue = currentPuzzle[row][col] !== 0;
+            
+            // Smart fill: If clicking an empty cell while a number is highlighted
+            if (cellValue === 0 && highlightedNumber !== null && !pencilMode) {
+                // Place the highlighted number in this empty cell
+                userGrid[row][col] = highlightedNumber;
+                pencilMarks[row][col].clear();
+                
+                // Select this cell but keep the highlighting active
+                selectedCell = { row, col };
+                
+                renderGrid();
+                return;
+            }
+            
+            // Normal cell selection
             selectedCell = { row, col };
+            
+            // Clear number button active state when selecting a cell
+            numberButtonActive = null;
+            
+            // If cell has a number, set it as highlighted number
+            if (cellValue !== 0) {
+                highlightedNumber = cellValue;
+            } else {
+                highlightedNumber = null;
+            }
+            
             renderGrid();
         }
 
@@ -716,8 +821,37 @@ body {
                 // Place number
                 userGrid[row][col] = num;
                 pencilMarks[row][col].clear(); // Clear pencil marks when placing number
+                highlightedNumber = num; // Update highlighted number
             }
             
+            renderGrid();
+        }
+        
+        // Handle number button click for highlighting
+        function handleNumberButtonClick(num) {
+            // If a cell is selected, input the number
+            if (selectedCell) {
+                inputNumber(num);
+            } else {
+                // No cell selected - toggle highlight for this number
+                if (numberButtonActive === num) {
+                    // Clicking same number again - clear highlight
+                    numberButtonActive = null;
+                    highlightedNumber = null;
+                } else {
+                    // Highlight all cells with this number
+                    numberButtonActive = num;
+                    highlightedNumber = num;
+                }
+                renderGrid();
+            }
+        }
+        
+        // Clear selection and highlighting
+        function clearSelection() {
+            selectedCell = null;
+            highlightedNumber = null;
+            numberButtonActive = null;
             renderGrid();
         }
 
@@ -920,10 +1054,23 @@ body {
             if (e.target.classList.contains('number-btn')) {
                 const num = parseInt(e.target.dataset.number);
                 if (!isNaN(num)) {
-                    inputNumber(num);
+                    handleNumberButtonClick(num);
                 }
             }
         });
+        
+        // Update number button visual states
+        function updateNumberButtonStates() {
+            const buttons = document.querySelectorAll('.number-btn[data-number]');
+            buttons.forEach(btn => {
+                const num = parseInt(btn.dataset.number);
+                if (numberButtonActive === num) {
+                    btn.classList.add('number-button-active');
+                } else {
+                    btn.classList.remove('number-button-active');
+                }
+            });
+        }
 
         document.getElementById('clear-btn').addEventListener('click', clearCell);
         
@@ -949,10 +1096,20 @@ body {
         });
         
         document.getElementById('new-game-btn').addEventListener('click', newGame);
+        
+        document.getElementById('clear-selection-btn').addEventListener('click', clearSelection);
 
         // Keyboard support
         document.addEventListener('keydown', (e) => {
-            if (!selectedCell || solutionShown) return;
+            if (solutionShown) return;
+            
+            // ESC key clears selection
+            if (e.key === 'Escape') {
+                clearSelection();
+                return;
+            }
+            
+            if (!selectedCell) return;
             
             const num = parseInt(e.key);
             if (num >= 1 && num <= 9) {
